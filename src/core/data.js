@@ -85,20 +85,33 @@ export async function getOhlcv({ count, summary } = {}) {
 
   if (summary) {
     const bars = data.bars;
-    const highs = bars.map(b => b.high);
-    const lows = bars.map(b => b.low);
-    const volumes = bars.map(b => b.volume);
     const first = bars[0];
     const last = bars[bars.length - 1];
+
+    // Compute high/low/volume sums in a single pass. The previous
+    // `Math.max(...highs)` spread blows up with `RangeError: Maximum call
+    // stack size exceeded` once `MAX_OHLCV_BARS` (or the runtime cap) is
+    // raised much past today's 500 — Node's argument-list limit varies by
+    // version but starts hitting around ~10K elements. Reduce sidesteps it
+    // entirely and avoids the duplicate spread that was used for `range`.
+    let high = -Infinity;
+    let low = Infinity;
+    let volumeSum = 0;
+    for (const b of bars) {
+      if (b.high > high) high = b.high;
+      if (b.low < low) low = b.low;
+      volumeSum += b.volume;
+    }
+
     return {
       success: true, bar_count: bars.length,
       period: { from: first.time, to: last.time },
       open: first.open, close: last.close,
-      high: Math.max(...highs), low: Math.min(...lows),
-      range: Math.round((Math.max(...highs) - Math.min(...lows)) * 100) / 100,
+      high, low,
+      range: Math.round((high - low) * 100) / 100,
       change: Math.round((last.close - first.open) * 100) / 100,
       change_pct: Math.round(((last.close - first.open) / first.open) * 10000) / 100 + '%',
-      avg_volume: Math.round(volumes.reduce((a, b) => a + b, 0) / volumes.length),
+      avg_volume: Math.round(volumeSum / bars.length),
       last_5_bars: bars.slice(-5),
     };
   }
